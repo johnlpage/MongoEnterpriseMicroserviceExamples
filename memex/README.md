@@ -36,6 +36,29 @@ mvn clean package
 java -jar target/memex-1.0.jar
 ```
 
+By default, the build does not include the MCP server. To opt in and build the
+MCP-enabled service, activate the `with-mcp` Maven profile:
+
+```shell
+mvn clean package -Pwith-mcp
+java -jar target/memex-1.0.jar
+```
+
+The default build retains Memex's endpoint exposure metadata but does not
+package the MCP server classes or MCP tests. The `with-mcp` profile includes the
+MCP HTTP/JSON-RPC endpoint, runtime Spring-route discovery, generated OpenAPI,
+and the MCP-specific tests. MCP adds agent-facing discovery and read-only tools
+alongside the normal REST API; existing REST routes and their behavior remain
+available. Use `clean` when switching build profiles so classes from a previous
+build are not left in `target/`.
+
+The MCP-enabled build adds a discovery/tool interface on top of the existing
+Spring REST API. It does not replace the human/developer REST endpoints:
+existing REST clients continue using them, while an MCP harness can discover
+read-only operations, list exposed data entities, inspect an entity schema and
+example, and invoke those operations as tools. To run the agent tutorial, use
+`-Pwith-mcp` as described in [`../agentic/README.md`](../agentic/README.md).
+
 At startup the preflight check creates the `vehicleinspection` collection,
 indexes, and an Atlas Search index (configurable in `application.properties`).
 
@@ -194,11 +217,12 @@ curl -s "http://localhost:8080/api/inspections/model/POLO?page=0&size=5"
 ```json
 {
   "content": [ ... ],
-  "page": 0,
-  "size": 5,
-  "hasNext": true
+  "pageNumber": 0,
+  "pageSize": 5
 }
 ```
+
+This response uses Spring Data `Slice` paging and intentionally does not include a total count or `hasNext` flag.
 
 ### POST /api/inspections/byExample — Query by example with body
 
@@ -274,7 +298,9 @@ mapping (`Document → Model Object → JSON`). Suitable for moderate volumes.
 curl -s http://localhost:8080/api/inspections/json
 ```
 
-### GET /api/inspections/jsonnative — Stream all records (native BSON)
+### GET /api/inspections/json/native — Stream all records (native BSON)
+
+The legacy alias `/api/inspections/jsonnative` is also available on the default controller.
 
 Streams every document as newline-delimited JSON using raw BSON to JSON
 conversion, bypassing object creation. Uses approximately half the CPU of
@@ -291,7 +317,7 @@ projection. The default VehicleInspection projection is:
 ```
 
 ```shell
-curl -s http://localhost:8080/api/inspections/jsonnative
+curl -s http://localhost:8080/api/inspections/json/native
 ```
 
 ### GET /api/inspections/asOf — Point-in-time query
@@ -462,7 +488,8 @@ mvn generate-sources \
 ### What you get
 
 Both generators produce a complete REST API following the same endpoint
-pattern as `/api/inspections`:
+pattern as `/api/inspections`. `GET /api/{plural}/model/{model}` is specific to
+the example VehicleInspection controller and is not generated for every entity.
 
 ```
 POST   /api/{plural}              — Bulk load from JSON stream
@@ -471,8 +498,62 @@ POST   /api/{plural}/byExample     — Query by example (paginated)
 POST   /api/{plural}/query         — Raw MongoDB query
 POST   /api/{plural}/search        — Atlas Search
 GET    /api/{plural}/json          — Stream all (object-mapped)
-GET    /api/{plural}/json/native   — Stream all (native BSON)
+GET    /api/{plural}/json/native   — Stream all (native BSON; `/jsonnative` legacy alias)
 GET    /api/{plural}/asOf          — Point-in-time query
+```
+
+## Runtime API documentation and MCP access
+
+Every controller route under `/api` declares `@McpEndpoint`, with an explicit
+`READ_ONLY` or `NOT_EXPOSED` classification and a developer-written description.
+Read-only routes—including read operations implemented as `POST`, such as
+`/query`, `/search`, and `/byExample`—are available as MCP tools. Write routes
+such as the bulk loader are documented but excluded from the tool list. New
+routes are discovered from Spring's registered handler mappings after a rebuild
+and restart; developers classify and describe a route in the same place they
+implement it. Missing annotations fail application startup.
+
+The service publishes an OpenAPI 3.1 document generated at runtime from Spring
+route, parameter, model, and `@McpEndpoint` metadata:
+
+- `GET /openapi.json` — complete route catalog, including routes not exposed to MCP
+- `GET /mcp/tools` — read-only MCP tool definitions and input schemas
+- `POST /mcp` — MCP Streamable HTTP JSON-RPC endpoint (`initialize`, `tools/list`, `tools/call`)
+
+The MCP tool list includes two discovery tools:
+
+- **`list_entities`** — lists data entities that have at least one exposed
+  read-only MCP operation, including their API path, read tool names, and
+  whether bounded example sampling is available. This is the starting point
+  when the agent does not know what sources exist.
+- **`describe_entity`** — takes an entity name and returns its runtime model
+  schema, field names, and (when a matching query endpoint exists) one random
+  record chosen from a bounded sample of at most five records. The record shows
+  observed formats and casing; it is not a complete list of allowed values.
+
+Agents can therefore discover sources, inspect the relevant schema and a real
+example, then construct a query without fetching `/openapi.json` separately.
+
+See [MCP_TOOLS.md](MCP_TOOLS.md) for a human-readable reference to the MCP tools
+and their source files, or the [agentic tutorial](../agentic/README.md) for a
+step-by-step generate/load/curl/MCP walkthrough.
+
+Configure an MCP-capable client (including a LangGraph MCP adapter) with the
+service's `/mcp` URL. The MCP adapter calls the registered HTTP endpoint so
+Spring request binding and the existing controller/service behavior remain in
+use. Responses are limited to 256 KiB by the MCP adapter; stream results include
+a `truncated` indicator. MCP is unauthenticated in this example, consistent
+with the current service. Future Spring Security and service-layer user-aware
+filtering can be applied to these requests in the normal Spring request path.
+
+Example endpoint metadata:
+
+```java
+@McpEndpoint(
+    exposure = McpExposure.READ_ONLY,
+    description = "Find records by the supplied business key.")
+@GetMapping("/records/by-key/{key}")
+public ResponseEntity<Record> getByKey(@PathVariable String key) { ... }
 ```
 
 ---

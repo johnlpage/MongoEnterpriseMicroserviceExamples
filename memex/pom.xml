@@ -40,6 +40,9 @@
         <amazonaws.version>2.29.43</amazonaws.version>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
+        <mcp.server.exclude>**/mcp/McpController.java</mcp.server.exclude>
+        <mcp.server.exclude.discovery>**/mcp/McpDiscoveryService.java</mcp.server.exclude.discovery>
+        <mcp.test.exclude>**/mcp/Mcp*Test.java</mcp.test.exclude>
     </properties>
 
     <dependencyManagement>
@@ -207,6 +210,12 @@
                     <source>${java.version}</source>
                     <target>${java.version}</target>
                     <encoding>${project.build.sourceEncoding}</encoding>
+                    <excludes>
+                        <exclude>${mcp.server.exclude}</exclude>
+                    </excludes>
+                    <testExcludes>
+                        <testExclude>${mcp.test.exclude}</testExclude>
+                    </testExcludes>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>
@@ -256,6 +265,15 @@
 
     <!-- ==================== CODE GENERATION PROFILES ==================== -->
     <profiles>
+        <profile>
+            <id>with-mcp</id>
+            <properties>
+                <mcp.server.exclude>**/__mcp_exclude_none__/**</mcp.server.exclude>
+                <mcp.server.exclude.discovery>**/__mcp_discovery_exclude_none__/**</mcp.server.exclude.discovery>
+                <mcp.test.exclude>**/__mcp_test_exclude_none__/**</mcp.test.exclude>
+            </properties>
+        </profile>
+
         <profile>
             <id>generate-entity</id>
             <build>

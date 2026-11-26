@@ -8,6 +8,8 @@ import __package__.__className__.repository.__className__Repository;
 import __package__.__className__.service.*;
 import __package__.generics.service.MongoDbJsonStreamingLoaderService;
 import __package__.util.UpdateStrategy;
+import __package__.mcp.McpEndpoint;
+import __package__.mcp.McpExposure;
 import __package__.generics.service.DataLoadException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedOutputStream;
@@ -63,6 +65,7 @@ public class __className__Controller {
      * This could read from a file, Kafka queue, or any stream of JSON data.
      */
     @PostMapping("/__apiPath__")
+    @McpEndpoint(exposure = McpExposure.NOT_EXPOSED, description = "Bulk-load __className__ records from a JSON stream; modifies stored data.")
     public ResponseEntity<MongoDbJsonStreamingLoaderService.JsonStreamingLoadResponse> loadFromStream(
             HttpServletRequest request,
             @RequestParam(name = "futz", required = false, defaultValue = "false") Boolean futz,
@@ -100,7 +103,8 @@ public class __className__Controller {
      * Get by ID
      */
     @GetMapping("/__apiPath__/id/{id}")
-    public ResponseEntity<__className__> getById(@PathVariable __idType__ id) {
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Get one __className__ record by its ID.")
+    public ResponseEntity<__className__> getById(@PathVariable("id") __idType__ id) {
         return queryService
             .getById(id)
             .map(ResponseEntity::ok)
@@ -113,6 +117,7 @@ public class __className__Controller {
      */
 
     @PostMapping("/__apiPath__/byExample")
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Find __className__ records matching the non-null fields in the supplied example; supports paging.")
     public ResponseEntity<PageDto<__className__>> getByExample(
             @RequestBody __className__ example,
             @RequestParam(name = "page", required = false, defaultValue = "0") int page,
@@ -128,6 +133,9 @@ public class __className__Controller {
      * Lets the caller design their own query and projection.
      */
     @PostMapping(value = "/__apiPath__/query", produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Run a read-only MongoDB filter, projection, sort, skip, and limit query against __className__ records. The default result limit is 1000.", requestSchema = """
+        {"type":"object","properties":{"filter":{"type":"object","additionalProperties":true},"projection":{"type":"object","additionalProperties":{"type":"integer","enum":[0,1]}},"sort":{"type":"object","additionalProperties":{"type":"integer","enum":[-1,1]}},"skip":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":1000,"default":1000}},"additionalProperties":false}
+        """, responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/__className__\"}}")
     public ResponseEntity<String> mongoQuery(@RequestBody String requestBody) {
         List<__className__> result = queryService.mongoDbNativeQuery(requestBody);
         try {
@@ -142,6 +150,9 @@ public class __className__Controller {
      * Atlas Search query interface
      */
     @PostMapping("/__apiPath__/search")
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Search __className__ records using an Atlas Search request with optional projection. The default result limit is 1000.", requestSchema = """
+        {"type":"object","properties":{"search":{"type":"object","description":"Atlas Search operator specification"},"projection":{"type":"object","additionalProperties":{"type":"integer","enum":[0,1]}},"skip":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":1000,"default":1000}},"required":["search"],"additionalProperties":false}
+        """, responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/__className__\"}}")
     public ResponseEntity<String> atlasSearchQuery(@RequestBody String requestBody) {
         List<__className__> result = queryService.atlasSearchQuery(requestBody);
         try {
@@ -157,6 +168,7 @@ public class __className__Controller {
      * Uses object mapping (Document -> Object -> JSON)
      */
     @GetMapping(value = "/__apiPath__/json", produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Stream __className__ records as newline-delimited JSON; MCP returns at most 256 KiB.")
     public ResponseEntity<StreamingResponseBody> streamJson() {
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_JSON)
@@ -170,7 +182,8 @@ public class __className__Controller {
      * Uses RawBsonDocument for better performance (about half the CPU).
      * TODO: Customize the projection format for your model
      */
-    @GetMapping(value = "/__apiPath__/json/native", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = {"/__apiPath__/json/native", "/__apiPath__/jsonnative"}, produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Stream __className__ records using the native BSON projection as newline-delimited JSON; MCP returns at most 256 KiB.")
     public ResponseEntity<StreamingResponseBody> streamJsonNative() {
 
         // TODO: Customize this projection for your model fields
@@ -210,6 +223,7 @@ public class __className__Controller {
      * Get historical data as of a specific date
      */
     @GetMapping(value = "/__apiPath__/asOf", produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Reconstruct a __className__ record by ID as of a UTC timestamp formatted yyyyMMddHHmmss; requires UPDATEWITHHISTORY-loaded data.")
     public ResponseEntity<StreamingResponseBody> dataAtDate(
             @RequestParam(name = "asOfDate") @DateTimeFormat(pattern = "yyyyMMddHHmmss") LocalDateTime asOfDateParam,
             @RequestParam(name = "id") __idType__ id) {

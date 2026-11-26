@@ -13,6 +13,9 @@ and downstream streaming with native BSON-to-JSON conversion.
 
 Build: `mvn clean package` in `memex/` -> `memex-1.0.jar`
 
+For a step-by-step agent connection example, see the
+[Agentic / MCP guide](agentic/README.md).
+
 ## [DataGen](DataGen/) - Probabilistic Data Generator
 
 A **standalone Java 17 CLI** that generates large volumes of realistic JSONL

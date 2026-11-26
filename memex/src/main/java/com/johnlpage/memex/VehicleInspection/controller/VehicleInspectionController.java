@@ -11,6 +11,8 @@ import com.johnlpage.memex.VehicleInspection.repository.VehicleRepository;
 import com.johnlpage.memex.generics.service.MongoDbJsonStreamingLoaderService;
 import com.johnlpage.memex.generics.service.DataLoadException;
 import com.johnlpage.memex.util.UpdateStrategy;
+import com.johnlpage.memex.mcp.McpEndpoint;
+import com.johnlpage.memex.mcp.McpExposure;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.io.BufferedOutputStream;
@@ -64,7 +66,8 @@ public class VehicleInspectionController {
     private final VehicleRepository vehicleRepository;
 
     @GetMapping("/vehicles/id/{id}")
-    public ResponseEntity<Vehicle> vehicleById(@PathVariable Long id) {
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Get a vehicle and its associated inspections by vehicle ID.")
+    public ResponseEntity<Vehicle> vehicleById(@PathVariable("id") Long id) {
         // Vehicles are embedde din inspections but can still have their own repository
         return vehicleRepository
                 .findByVehicleIdWithInspections(id)
@@ -78,6 +81,7 @@ public class VehicleInspectionController {
      * stream of JSON data - using an HTTP endpoint to demonstrate.
      */
     @PostMapping("/inspections")
+    @McpEndpoint(exposure = McpExposure.NOT_EXPOSED, description = "Bulk-load inspection records from a JSON stream; modifies stored data.")
     public ResponseEntity<MongoDbJsonStreamingLoaderService.JsonStreamingLoadResponse> loadFromStream(
             HttpServletRequest request,
             @RequestParam(name = "futz", required = false, defaultValue = "false") Boolean futz,
@@ -115,7 +119,8 @@ public class VehicleInspectionController {
      * Get By ID -
      */
     @GetMapping("/inspections/id/{id}")
-    public ResponseEntity<VehicleInspection> getById(@PathVariable Long id) {
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Get one inspection record by its ID.")
+    public ResponseEntity<VehicleInspection> getById(@PathVariable("id") Long id) {
         // While you can to straight to the repository it's best practise to use a service.
         return queryService
                 .getById(id)
@@ -129,8 +134,9 @@ public class VehicleInspectionController {
      * time and returns a subset
      */
     @GetMapping("/inspections/model/{model}")
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Find inspections by vehicle model using zero-based page and size parameters.")
     public ResponseEntity<PageDto<VehicleInspection>> getInspectionsByModel(
-            @PathVariable String model,
+            @PathVariable("model") String model,
             @RequestParam(name = "page", required = false, defaultValue = "0") int page,
             @RequestParam(name = "size", required = false, defaultValue = "10") int size) {
 
@@ -147,6 +153,7 @@ public class VehicleInspectionController {
      */
 
     @PostMapping("/inspections/byExample")
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Find inspection records matching the non-null fields in the supplied example; supports paging.")
     public ResponseEntity<PageDto<VehicleInspection>> getInspectionByExample(
             @RequestBody VehicleInspection example,
             @RequestParam(name = "page", required = false, defaultValue = "0") int page,
@@ -161,6 +168,9 @@ public class VehicleInspectionController {
      * etc.
      */
     @PostMapping(value = "/inspections/query", produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Run a read-only MongoDB filter, projection, sort, skip, and limit query against inspections. The default result limit is 1000.", requestSchema = """
+        {"type":"object","properties":{"filter":{"type":"object","additionalProperties":true},"projection":{"type":"object","additionalProperties":{"type":"integer","enum":[0,1]}},"sort":{"type":"object","additionalProperties":{"type":"integer","enum":[-1,1]}},"skip":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":1000,"default":1000}},"additionalProperties":false}
+        """, responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/VehicleInspection\"}}")
     public ResponseEntity<String> mongoQuery(@RequestBody String requestBody) {
 
         try {
@@ -174,6 +184,9 @@ public class VehicleInspectionController {
     }
 
     @PostMapping("/inspections/search")
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Search inspection records using an Atlas Search request with optional projection. The default result limit is 1000.", requestSchema = """
+        {"type":"object","properties":{"search":{"type":"object","description":"Atlas Search operator specification"},"projection":{"type":"object","additionalProperties":{"type":"integer","enum":[0,1]}},"skip":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":1000,"default":1000}},"required":["search"],"additionalProperties":false}
+        """, responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/VehicleInspection\"}}")
     public ResponseEntity<String> atlasSearchQuery(@RequestBody String requestBody) {
 
         try {
@@ -192,6 +205,7 @@ public class VehicleInspectionController {
      * object creation and doing it all in a projection on the server. Then using RAWBsonDocument
      */
     @GetMapping(value = "/inspections/json", produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Stream inspection records as newline-delimited JSON; MCP returns at most 256 KiB.")
     public ResponseEntity<StreamingResponseBody> streamJson() {
 
         return ResponseEntity.ok()
@@ -205,7 +219,8 @@ public class VehicleInspectionController {
      * Native version of streamJson using RAWBson to populate JSONObject, this uses abotu half the CPU
      * Have to tell MongoDB how to do any mapping of fields in the format though.
      */
-    @GetMapping(value = "/inspections/jsonnative", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = {"/inspections/json/native", "/inspections/jsonnative"}, produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Stream inspection records using the native BSON projection as newline-delimited JSON; MCP returns at most 256 KiB.")
     public ResponseEntity<StreamingResponseBody> streamJsonNative() {
 
         String formatRequired =
@@ -252,6 +267,7 @@ public class VehicleInspectionController {
     }
 
     @GetMapping(value = "/inspections/asOf", produces = MediaType.APPLICATION_JSON_VALUE)
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Reconstruct an inspection by ID as of a UTC timestamp formatted yyyyMMddHHmmss; requires UPDATEWITHHISTORY-loaded data.")
     public ResponseEntity<StreamingResponseBody> dataAtDate(
             @RequestParam(name = "asOfDate") @DateTimeFormat(pattern = "yyyyMMddHHmmss") LocalDateTime asOfDateParam,
             @RequestParam(name = "id") Long id) {
