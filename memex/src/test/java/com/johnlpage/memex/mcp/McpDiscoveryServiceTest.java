@@ -84,6 +84,34 @@ class McpDiscoveryServiceTest {
   }
 
   @Test
+  void queryOutputSchemaAllowsNullForProjectedModelFields() throws Exception {
+    TestEndpoints controller = new TestEndpoints();
+    Method method = TestEndpoints.class.getMethod("queryVehicleInspections", Map.class);
+    when(mapping.getHandlerMethods()).thenReturn(Map.of(
+        route("/api/things/{id}", RequestMethod.GET), handler(controller, "getById", String.class),
+        route("/api/things/projected-query", RequestMethod.POST), new HandlerMethod(controller, method)));
+
+    McpDiscoveryService discovery = service();
+    discovery.discoverEndpoints();
+
+    var queryTool = discovery.tools().stream()
+        .filter(tool -> tool.path("name").asText().equals("post_api_things_projected_query"))
+        .findFirst().orElseThrow();
+    var testMileageTypes = queryTool.path("outputSchema").path("properties").path("records")
+        .path("items").path("properties").path("testmileage").path("type");
+    assertTrue(testMileageTypes.isArray());
+    assertTrue(testMileageTypes.toString().contains("integer"));
+    assertTrue(testMileageTypes.toString().contains("null"));
+
+    var collectionSchema = queryTool.path("outputSchema").path("properties").path("records")
+        .path("items").path("properties").path("vehicle").path("properties")
+        .path("inspections");
+    assertTrue(collectionSchema.path("type").toString().contains("array"));
+    assertTrue(collectionSchema.path("type").toString().contains("null"));
+    assertTrue(collectionSchema.path("items").path("type").toString().contains("object"));
+  }
+
+  @Test
   void failsDiscoveryWhenApiEndpointIsUnclassified() throws Exception {
     TestEndpoints controller = new TestEndpoints();
     Method method = TestEndpoints.class.getMethod("unclassified");
@@ -117,6 +145,12 @@ class McpDiscoveryServiceTest {
         responseSchema = "{\"type\":\"array\",\"items\":{\"type\":\"object\"}}")
     @PostMapping("/things/query")
     public String query(@RequestBody Map<String, Object> request) { return "{}"; }
+
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Query inspection records.",
+        requestSchema = "{\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"object\"}}}",
+        responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/VehicleInspection\"}}")
+    @PostMapping("/things/projected-query")
+    public String queryVehicleInspections(@RequestBody Map<String, Object> request) { return "[]"; }
 
     @McpEndpoint(exposure = McpExposure.NOT_EXPOSED, description = "Bulk load records.")
     @PostMapping("/things")

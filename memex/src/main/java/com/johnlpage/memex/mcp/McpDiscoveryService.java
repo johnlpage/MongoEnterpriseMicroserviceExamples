@@ -361,6 +361,7 @@ public class McpDiscoveryService {
   private ObjectNode mcpOutputSchema(JsonNode endpointSchema, JsonNode components) {
     JsonNode inline = inlineComponentReferences(endpointSchema, components, new java.util.HashSet<>());
     if ("array".equals(inline.path("type").asText())) {
+      allowNullModelProperties(inline.path("items"));
       ObjectNode wrapped = objectMapper.createObjectNode();
       wrapped.put("type", "object");
       wrapped.putObject("properties").set("records", inline);
@@ -370,7 +371,54 @@ public class McpDiscoveryService {
     if (!(inline instanceof ObjectNode)) {
       throw new IllegalStateException("MCP output schemas must have an object root: " + inline);
     }
+    allowNullModelProperties(inline);
     return (ObjectNode) inline;
+  }
+
+  /**
+   * MCP read endpoints may return partial projections. Spring's object mapper
+   * represents fields not included in the projection as null, so the advertised
+   * JSON Schema must allow null for model properties even when their Java type
+   * is normally non-nullable.
+   */
+  private void allowNullModelProperties(JsonNode schema) {
+    if (!(schema instanceof ObjectNode objectSchema)) return;
+
+    JsonNode properties = objectSchema.get("properties");
+    if (properties instanceof ObjectNode objectProperties) {
+      objectProperties.fields().forEachRemaining(field -> {
+        JsonNode propertySchema = field.getValue();
+        allowNullType(propertySchema);
+        allowNullModelProperties(propertySchema);
+      });
+    }
+
+    JsonNode items = objectSchema.get("items");
+    if (items != null) allowNullModelProperties(items);
+  }
+
+  private void allowNullType(JsonNode schema) {
+    if (!(schema instanceof ObjectNode objectSchema)) return;
+    JsonNode type = objectSchema.get("type");
+    if (type == null || type.isNull()) return;
+
+    if (type.isTextual()) {
+      if (!"null".equals(type.asText())) {
+        ArrayNode types = objectMapper.createArrayNode();
+        types.add(type.asText());
+        types.add("null");
+        objectSchema.set("type", types);
+      }
+    } else if (type.isArray()) {
+      boolean hasNull = false;
+      for (JsonNode candidate : type) {
+        if (candidate.isTextual() && "null".equals(candidate.asText())) {
+          hasNull = true;
+          break;
+        }
+      }
+      if (!hasNull) ((ArrayNode) type).add("null");
+    }
   }
 
   private List<String> entityNames(ObjectNode schemas) {
@@ -802,16 +850,15 @@ public class McpDiscoveryService {
     else if (type == double.class || type == Double.class || type == float.class || type == Float.class
         || type == java.math.BigDecimal.class) schema.put("type", "number");
     else if (Number.class.isAssignableFrom(type) || type.isPrimitive()) schema.put("type", "integer");
-    else if (Map.class.isAssignableFrom(type) || type == Object.class) {
+    else if (javaType.isArrayType() || javaType.isCollectionLikeType()) {
+      schema.put("type", "array");
+      schema.set("items", typeSchema(javaType.getContentType(), depth + 1));
+    } else if (Map.class.isAssignableFrom(type) || type == Object.class) {
       schema.put("type", "object");
       schema.put("additionalProperties", true);
     } else if (type.getName().startsWith("java.")) {
       schema.put("type", "object");
-    } else if (javaType.isArrayType() || javaType.isCollectionLikeType()) {
-      schema.put("type", "array");
-      schema.set("items", typeSchema(javaType.getContentType(), depth + 1));
-    }
-    else {
+    } else {
       schema.put("type", "object");
       ObjectNode properties = schema.putObject("properties");
       objectMapper.getSerializationConfig().introspect(objectMapper.constructType(type))
