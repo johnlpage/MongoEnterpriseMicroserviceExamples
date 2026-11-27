@@ -176,13 +176,15 @@ curl -s http://localhost:8080/mcp \
 
 MCP returns the tool result in `result.content[0].text`. The query supports
 `filter`, `projection`, `sort`, `skip`, and `limit`; MCP limits `limit` to 1000.
-No API key is needed for Memex: its MCP endpoint is currently unauthenticated.
+No Memex credential is needed with the default configuration
+(`memex.security.enabled=false`). For the optional demo role checks, enable the
+flag and send `Authorization: Bearer reader` or `Authorization: Bearer writer`.
 
 ### 5. Let a LangGraph agent discover, inspect, and call the tool
 
 Install LangChain, the LangGraph MCP adapter, and the OpenAI model integration. This agent uses
 OpenAI, so it needs an OpenAI API key for the language model. That key is not
-used to connect to Memex; Memex's MCP endpoint is currently unauthenticated.
+used to connect to Memex; Memex's MCP security is disabled by default.
 
 ```shell
 python -m pip install langchain langchain-mcp-adapters langchain-openai
@@ -245,9 +247,10 @@ structures, and MCP exposure classification:
 curl -s http://localhost:8080/openapi.json | jq
 ```
 
-MCP is unauthenticated in this example. Its tool catalog excludes endpoints
-marked `NOT_EXPOSED`; it does not add authentication or authorization to the
-service.
+MCP security is disabled by default in this example. When enabled, the demo
+bearer roles control access to REST operations and filter MCP tool discovery.
+The tool catalog also excludes endpoints marked `NOT_EXPOSED`; this exposure
+classification is separate from role authorization.
 
 ## Appendix A — Use MongoDB's internal AI Gateway
 
@@ -297,7 +300,7 @@ python agentic/memex_agent_gateway.py
 ```
 
 The AI Gateway key authenticates model requests to the gateway. It is not sent
-to Memex; Memex's MCP endpoint remains unauthenticated in this example.
+to Memex; Memex's MCP security remains disabled by default in this example.
 
 ### Interactive multi-turn chat
 

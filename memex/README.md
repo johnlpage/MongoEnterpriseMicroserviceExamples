@@ -542,9 +542,32 @@ Configure an MCP-capable client (including a LangGraph MCP adapter) with the
 service's `/mcp` URL. The MCP adapter calls the registered HTTP endpoint so
 Spring request binding and the existing controller/service behavior remain in
 use. Responses are limited to 256 KiB by the MCP adapter; stream results include
-a `truncated` indicator. MCP is unauthenticated in this example, consistent
-with the current service. Future Spring Security and service-layer user-aware
-filtering can be applied to these requests in the normal Spring request path.
+a `truncated` indicator.
+
+Optional demo role checks are disabled by default (`memex.security.enabled=false`).
+When enabled, Memex recognizes exactly two fixed bearer tokens: `reader` maps
+to the `readOnly` role and `writer` maps to `readWrite`. For example:
+
+```shell
+curl -s http://localhost:8080/api/inspections/id/123 \
+  -H 'Authorization: Bearer reader'
+```
+
+These fixed token strings demonstrate role checks; they are not real
+authentication and are not suitable credentials for a deployed service. A
+real system would obtain a JWT through an authentication flow and validate it
+at the service. API controller methods explicitly declare their access level
+using `@MemexAccess(READ)` or `@MemexAccess(WRITE)`; with demo security enabled,
+`readOnly` callers cannot invoke write operations.
+
+An MCP host can optionally send `X-Memex-Acting-User: john` with each MCP
+request. Memex forwards this string to the REST endpoint and makes it available
+to the service for attribution/logging. The agent is responsible for sending
+it on each request where known. It does not authenticate the user or grant
+permissions. MCP discovery filters advertised tools by role, while REST and
+MCP operation checks enforce permissions server-side. `@McpEndpoint` exposure
+metadata remains separate from `@MemexAccess`; for example, the bulk loader
+remains unavailable as an MCP tool while marked `NOT_EXPOSED`.
 
 Example endpoint metadata:
 

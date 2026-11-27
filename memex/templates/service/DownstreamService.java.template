@@ -2,8 +2,11 @@ package __package__.__className__.service;
 
 import __package__.__className__.model.__className__;
 import __package__.__className__.repository.__className__Repository;
+import __package__.security.MemexCallerContext;
 import java.util.stream.Stream;
 import org.bson.json.JsonObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 // This is intended for downstream service that want to get reported on or perhaps
@@ -11,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class __className__DownstreamService {
+    private static final Logger LOG = LoggerFactory.getLogger(__className__DownstreamService.class);
     private final __className__Repository repository;
 
     public __className__DownstreamService(__className__Repository repository) {
@@ -18,10 +22,26 @@ public class __className__DownstreamService {
     }
 
     public Stream<JsonObject> nativeJsonExtractStream(String formatRequired) {
+        return nativeJsonExtractStream(formatRequired, null);
+    }
+
+    public Stream<JsonObject> nativeJsonExtractStream(String formatRequired, MemexCallerContext caller) {
+        logActingUser(caller);
         return repository.nativeJsonExtract(formatRequired, __className__.class);
     }
 
     public Stream<__className__> jsonExtractStream() {
+        return jsonExtractStream(null);
+    }
+
+    public Stream<__className__> jsonExtractStream(MemexCallerContext caller) {
+        logActingUser(caller);
         return repository.findAllBy();
+    }
+
+    private void logActingUser(MemexCallerContext caller) {
+        if (caller != null && caller.actingUser() != null && !caller.actingUser().isBlank()) {
+            LOG.info("Downstream service acting as end user '{}' with role {}", caller.actingUser(), caller.role());
+        }
     }
 }

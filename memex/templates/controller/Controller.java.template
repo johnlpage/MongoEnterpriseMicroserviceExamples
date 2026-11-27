@@ -10,6 +10,10 @@ import __package__.generics.service.MongoDbJsonStreamingLoaderService;
 import __package__.util.UpdateStrategy;
 import __package__.mcp.McpEndpoint;
 import __package__.mcp.McpExposure;
+import __package__.security.MemexAccess;
+import __package__.security.MemexCallerContext;
+import __package__.security.MemexOperation;
+import __package__.security.MemexSecurity;
 import __package__.generics.service.DataLoadException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedOutputStream;
@@ -57,6 +61,7 @@ public class __className__Controller {
 
     private final ObjectMapper objectMapper;
     private final __className__Repository repository;
+    private final MemexSecurity memexSecurity;
 
 
 
@@ -66,12 +71,14 @@ public class __className__Controller {
      */
     @PostMapping("/__apiPath__")
     @McpEndpoint(exposure = McpExposure.NOT_EXPOSED, description = "Bulk-load __className__ records from a JSON stream; modifies stored data.")
+    @MemexAccess(MemexOperation.WRITE)
     public ResponseEntity<MongoDbJsonStreamingLoaderService.JsonStreamingLoadResponse> loadFromStream(
             HttpServletRequest request,
             @RequestParam(name = "futz", required = false, defaultValue = "false") Boolean futz,
             @RequestParam(name = "updateStrategy", required = false, defaultValue = "REPLACE")
                 UpdateStrategy updateStrategy) {
         LOG.info("Load __className__ data from JSON stream starting...");
+        queryService.recordCaller(memexSecurity.contextFor(request));
         MongoDbJsonStreamingLoaderService.JsonStreamingLoadResponse returnValue;
         try {
             returnValue =
@@ -104,9 +111,10 @@ public class __className__Controller {
      */
     @GetMapping("/__apiPath__/id/{id}")
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Get one __className__ record by its ID.")
-    public ResponseEntity<__className__> getById(@PathVariable("id") __idType__ id) {
+    @MemexAccess(MemexOperation.READ)
+    public ResponseEntity<__className__> getById(@PathVariable("id") __idType__ id, HttpServletRequest request) {
         return queryService
-            .getById(id)
+            .getById(id, memexSecurity.contextFor(request))
             .map(ResponseEntity::ok)
             .orElse(ResponseEntity.notFound().build());
     }
@@ -118,12 +126,14 @@ public class __className__Controller {
 
     @PostMapping("/__apiPath__/byExample")
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Find __className__ records matching the non-null fields in the supplied example; supports paging.")
+    @MemexAccess(MemexOperation.READ)
     public ResponseEntity<PageDto<__className__>> getByExample(
             @RequestBody __className__ example,
             @RequestParam(name = "page", required = false, defaultValue = "0") int page,
-            @RequestParam(name = "size", required = false, defaultValue = "10") int size) {
+            @RequestParam(name = "size", required = false, defaultValue = "10") int size,
+            HttpServletRequest request) {
 
-        Slice<__className__> returnPage = queryService.getByExample(example, page, size);
+        Slice<__className__> returnPage = queryService.getByExample(example, page, size, memexSecurity.contextFor(request));
         PageDto<__className__> entity = new PageDto<>(returnPage);
         return ResponseEntity.ok(entity);
     }
@@ -136,8 +146,9 @@ public class __className__Controller {
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Run a read-only MongoDB filter, projection, sort, skip, and limit query against __className__ records. The default result limit is 1000.", requestSchema = """
         {"type":"object","properties":{"filter":{"type":"object","additionalProperties":true},"projection":{"type":"object","additionalProperties":{"type":"integer","enum":[0,1]}},"sort":{"type":"object","additionalProperties":{"type":"integer","enum":[-1,1]}},"skip":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":1000,"default":1000}},"additionalProperties":false}
         """, responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/__className__\"}}")
-    public ResponseEntity<String> mongoQuery(@RequestBody String requestBody) {
-        List<__className__> result = queryService.mongoDbNativeQuery(requestBody);
+    @MemexAccess(MemexOperation.READ)
+    public ResponseEntity<String> mongoQuery(@RequestBody String requestBody, HttpServletRequest request) {
+        List<__className__> result = queryService.mongoDbNativeQuery(requestBody, memexSecurity.contextFor(request));
         try {
             String jsonResult = objectMapper.writeValueAsString(result);
             return ResponseEntity.ok(jsonResult);
@@ -153,8 +164,9 @@ public class __className__Controller {
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Search __className__ records using an Atlas Search request with optional projection. The default result limit is 1000.", requestSchema = """
         {"type":"object","properties":{"search":{"type":"object","description":"Atlas Search operator specification"},"projection":{"type":"object","additionalProperties":{"type":"integer","enum":[0,1]}},"skip":{"type":"integer","minimum":0,"default":0},"limit":{"type":"integer","minimum":1,"maximum":1000,"default":1000}},"required":["search"],"additionalProperties":false}
         """, responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/__className__\"}}")
-    public ResponseEntity<String> atlasSearchQuery(@RequestBody String requestBody) {
-        List<__className__> result = queryService.atlasSearchQuery(requestBody);
+    @MemexAccess(MemexOperation.READ)
+    public ResponseEntity<String> atlasSearchQuery(@RequestBody String requestBody, HttpServletRequest request) {
+        List<__className__> result = queryService.atlasSearchQuery(requestBody, memexSecurity.contextFor(request));
         try {
             String jsonResult = objectMapper.writeValueAsString(result);
             return ResponseEntity.ok(jsonResult);
@@ -169,12 +181,14 @@ public class __className__Controller {
      */
     @GetMapping(value = "/__apiPath__/json", produces = MediaType.APPLICATION_JSON_VALUE)
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Stream __className__ records as newline-delimited JSON; MCP returns at most 256 KiB.")
-    public ResponseEntity<StreamingResponseBody> streamJson() {
+    @MemexAccess(MemexOperation.READ)
+    public ResponseEntity<StreamingResponseBody> streamJson(HttpServletRequest request) {
+        MemexCallerContext caller = memexSecurity.contextFor(request);
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_JSON)
             .body(
                 outputStream ->
-                    writeDocumentsToOutputStream(outputStream, downstreamService.jsonExtractStream()));
+                    writeDocumentsToOutputStream(outputStream, downstreamService.jsonExtractStream(caller)));
     }
 
     /**
@@ -184,7 +198,9 @@ public class __className__Controller {
      */
     @GetMapping(value = {"/__apiPath__/json/native", "/__apiPath__/jsonnative"}, produces = MediaType.APPLICATION_JSON_VALUE)
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Stream __className__ records using the native BSON projection as newline-delimited JSON; MCP returns at most 256 KiB.")
-    public ResponseEntity<StreamingResponseBody> streamJsonNative() {
+    @MemexAccess(MemexOperation.READ)
+    public ResponseEntity<StreamingResponseBody> streamJsonNative(HttpServletRequest request) {
+        MemexCallerContext caller = memexSecurity.contextFor(request);
 
         // TODO: Customize this projection for your model fields
         String formatRequired =
@@ -201,7 +217,7 @@ public class __className__Controller {
                     try (BufferedOutputStream bufferedOutputStream =
                             new BufferedOutputStream(outputStream);
                         Stream<JsonObject> stream =
-                            downstreamService.nativeJsonExtractStream(formatRequired)) {
+                            downstreamService.nativeJsonExtractStream(formatRequired, caller)) {
                         boolean isFirst = true;
                         Iterator<JsonObject> iterator = stream.iterator();
                         while (iterator.hasNext()) {
@@ -224,15 +240,18 @@ public class __className__Controller {
      */
     @GetMapping(value = "/__apiPath__/asOf", produces = MediaType.APPLICATION_JSON_VALUE)
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Reconstruct a __className__ record by ID as of a UTC timestamp formatted yyyyMMddHHmmss; requires UPDATEWITHHISTORY-loaded data.")
+    @MemexAccess(MemexOperation.READ)
     public ResponseEntity<StreamingResponseBody> dataAtDate(
             @RequestParam(name = "asOfDate") @DateTimeFormat(pattern = "yyyyMMddHHmmss") LocalDateTime asOfDateParam,
-            @RequestParam(name = "id") __idType__ id) {
+            @RequestParam(name = "id") __idType__ id,
+            HttpServletRequest request) {
+        MemexCallerContext caller = memexSecurity.contextFor(request);
         Instant asOfDate = asOfDateParam.atZone(ZoneOffset.UTC).toInstant();
         return ResponseEntity.ok()
             .contentType(MediaType.APPLICATION_JSON)
             .body(
                 outputStream ->
-                    writeDocumentsToOutputStream(outputStream, historyService.asOfDate(id, asOfDate)));
+                    writeDocumentsToOutputStream(outputStream, historyService.asOfDate(id, asOfDate, caller)));
     }
 
     private void writeDocumentsToOutputStream(

@@ -2,9 +2,12 @@ package __package__.__className__.service;
 
 import __package__.__className__.model.__className__;
 import __package__.__className__.repository.__className__Repository;
+import __package__.security.MemexCallerContext;
 import java.time.Instant;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 __idImport__
 
 // This is intended for downstream service that want to get reported on or perhaps
@@ -12,6 +15,7 @@ __idImport__
 
 @Service
 public class __className__HistoryService {
+    private static final Logger LOG = LoggerFactory.getLogger(__className__HistoryService.class);
     private final __className__Repository repository;
 
     public __className__HistoryService(__className__Repository repository) {
@@ -19,6 +23,13 @@ public class __className__HistoryService {
     }
 
     public Stream<__className__> asOfDate(__idType__ id, Instant asOfDate) {
+        return asOfDate(id, asOfDate, null);
+    }
+
+    public Stream<__className__> asOfDate(__idType__ id, Instant asOfDate, MemexCallerContext caller) {
+        if (caller != null && caller.actingUser() != null && !caller.actingUser().isBlank()) {
+            LOG.info("History service acting as end user '{}' with role {}", caller.actingUser(), caller.role());
+        }
         return repository.GetRecordByIdAsOfDate(id, asOfDate, __className__.class);
     }
 }

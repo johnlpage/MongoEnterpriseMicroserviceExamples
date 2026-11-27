@@ -52,22 +52,34 @@ a tool named from the HTTP verb and route. Examples from the default service:
 The exact catalog depends on which controllers are present in the running
 application. Routes marked `NOT_EXPOSED`, including the bulk loader, are omitted.
 Read-only POST routes are included because exposure is explicitly classified,
-not inferred from the HTTP verb.
+not inferred from the HTTP verb. Optional demo role checks are disabled by
+default. With `memex.security.enabled=true`, send `Authorization: Bearer reader`
+or `Authorization: Bearer writer`; the catalog is filtered to the caller's
+role. An optional `X-Memex-Acting-User` header on MCP requests is forwarded to
+the REST operation for service-level attribution.
 
 ## Where tools are implemented
 
 | Source file | Responsibility |
 |---|---|
 | `src/main/java/com/johnlpage/memex/mcp/McpEndpoint.java` | Developer-authored endpoint description, exposure, and optional request/response schema metadata |
-| `src/main/java/com/johnlpage/memex/mcp/McpExposure.java` | `READ_ONLY` and `NOT_EXPOSED` classifications |
+| `src/main/java/com/johnlpage/memex/mcp/McpExposure.java` | MCP availability classifications (`READ_ONLY`, `READ_WRITE`, `NOT_EXPOSED`) |
+| `src/main/java/com/johnlpage/memex/security/MemexAccess.java` | Explicit `READ`/`WRITE` authorization metadata enforced on REST routes |
 | `src/main/java/com/johnlpage/memex/mcp/McpDiscoveryService.java` | Discovers Spring routes, generates schemas/tool names, builds entity discovery and examples, validates MCP arguments, and dispatches calls through Spring HTTP routes |
-| `src/main/java/com/johnlpage/memex/mcp/McpController.java` | MCP JSON-RPC endpoint (`/mcp`), tool catalog endpoint (`/mcp/tools`), and OpenAPI endpoint (`/openapi.json`) |
+| `src/main/java/com/johnlpage/memex/mcp/McpController.java` | MCP JSON-RPC endpoint (`/mcp`), role-filtered tool catalog (`/mcp/tools`), and OpenAPI endpoint (`/openapi.json`) |
 | `src/main/java/com/johnlpage/memex/VehicleInspection/controller/VehicleInspectionController.java` | Default vehicle-inspection routes and their MCP classifications/descriptions |
+| `src/main/java/com/johnlpage/memex/security/MemexAuthorizationInterceptor.java` | Optional bearer-token role validation and `@MemexAccess` enforcement on REST operations |
 | `templates/controller/Controller.java.template` | MCP metadata added to generated entity controllers |
 | `src/test/java/com/johnlpage/memex/mcp/McpDiscoveryServiceTest.java` | Route discovery, exposure and schema-discovery tests |
 | `src/test/java/com/johnlpage/memex/mcp/McpControllerTest.java` | MCP protocol and structured tool-response tests |
 
-To add an endpoint, annotate its controller method with `@McpEndpoint` and
-select an exposure. A read operation becomes visible after the MCP-enabled
-application is rebuilt and restarted. Dynamic JSON request bodies should define
-`requestSchema` so the tool arguments are understandable to MCP clients.
+To add an endpoint, annotate its controller method with both `@McpEndpoint`
+and `@MemexAccess`. `@McpEndpoint` controls MCP exposure; `@MemexAccess`
+classifies the operation for optional role enforcement. A read operation
+becomes visible after the MCP-enabled application is rebuilt and restarted.
+Dynamic JSON request bodies should define `requestSchema` so the tool arguments
+are understandable to MCP clients.
+
+When demo security is enabled, include `X-Memex-Acting-User` on each MCP HTTP
+request where the agent knows the represented end user. Memex forwards the
+optional value with the bearer token to each dispatched REST operation.

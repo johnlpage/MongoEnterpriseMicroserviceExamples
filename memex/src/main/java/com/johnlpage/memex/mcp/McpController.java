@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import jakarta.servlet.http.HttpServletRequest;
+import com.johnlpage.memex.security.MemexSecurity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -21,15 +22,25 @@ public class McpController {
 
   private final McpDiscoveryService discovery;
   private final ObjectMapper objectMapper;
+  private final MemexSecurity security;
 
-  public McpController(McpDiscoveryService discovery, ObjectMapper objectMapper) {
+  public McpController(McpDiscoveryService discovery, ObjectMapper objectMapper, MemexSecurity security) {
     this.discovery = discovery;
     this.objectMapper = objectMapper;
+    this.security = security;
+  }
+
+  public McpController(McpDiscoveryService discovery, ObjectMapper objectMapper) {
+    this(discovery, objectMapper, new MemexSecurity(false));
   }
 
   @PostMapping(value = "/mcp", consumes = MediaType.APPLICATION_JSON_VALUE,
       produces = MediaType.APPLICATION_JSON_VALUE)
   public ResponseEntity<ObjectNode> handle(@RequestBody JsonNode request, HttpServletRequest httpRequest) {
+    if (security.isEnabled() && !security.isProtectedCredential(httpRequest.getHeader("Authorization"))) {
+      ObjectNode failure = error(request.get("id"), -32001, "Bearer token must be reader or writer");
+      return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(failure);
+    }
     JsonNode id = request.get("id");
     String method = request.path("method").asText();
     JsonNode params = request.path("params");
@@ -38,8 +49,8 @@ public class McpController {
         case "initialize" -> initialize();
         case "notifications/initialized", "notifications/cancelled" -> null;
         case "ping" -> objectMapper.createObjectNode();
-        case "tools/list" -> listTools();
-        case "tools/call" -> callTool(params, httpRequest == null ? null : httpRequest.getHeader("Authorization"));
+        case "tools/list" -> listTools(httpRequest);
+        case "tools/call" -> callTool(params, httpRequest);
         default -> throw new McpProtocolException(-32601, "Method not found: " + method);
       };
       if (id == null || result == null) return ResponseEntity.accepted().build();
@@ -71,11 +82,19 @@ public class McpController {
   }
 
   @GetMapping(value = "/mcp/tools", produces = MediaType.APPLICATION_JSON_VALUE)
-  public ArrayNode toolsCatalog() {
+  public ArrayNode toolsCatalog(HttpServletRequest request) {
     ArrayNode tools = objectMapper.createArrayNode();
     if (!discovery.isInitialized()) return tools;
-    discovery.tools().forEach(tools::add);
+    if (security.isEnabled()) {
+      discovery.tools(request == null ? null : request.getHeader("Authorization"), security).forEach(tools::add);
+    } else {
+      discovery.tools().forEach(tools::add);
+    }
     return tools;
+  }
+
+  public ArrayNode toolsCatalog() {
+    return toolsCatalog(null);
   }
 
   private ObjectNode initialize() {
@@ -89,22 +108,31 @@ public class McpController {
     return result;
   }
 
-  private ObjectNode listTools() {
+  private ObjectNode listTools(HttpServletRequest request) {
     ObjectNode result = objectMapper.createObjectNode();
     ArrayNode tools = result.putArray("tools");
     if (!discovery.isInitialized()) return result;
-    discovery.tools().forEach(tools::add);
+    if (security.isEnabled()) {
+      discovery.tools(request == null ? null : request.getHeader("Authorization"), security).forEach(tools::add);
+    } else {
+      discovery.tools().forEach(tools::add);
+    }
     return result;
   }
 
-  private ObjectNode callTool(JsonNode params, String authorization) throws Exception {
+  private ObjectNode callTool(JsonNode params, HttpServletRequest request) throws Exception {
     String name = params.path("name").asText();
     if (name.isBlank()) throw new IllegalArgumentException("Tool name is required");
-    if (!discovery.isReadOnlyTool(name)) {
+    String authorization = request == null ? null : request.getHeader("Authorization");
+    String actingUser = request == null ? null : request.getHeader(MemexSecurity.ACTING_USER_HEADER);
+    if (discovery.isKnownTool(name) && !discovery.isAvailableTool(name, authorization, security)) {
+      throw new McpProtocolException(-32003, "Insufficient permission for MCP tool: " + name);
+    }
+    if (!discovery.isAvailableTool(name, authorization, security)) {
       throw new UnknownToolException("Unknown or unavailable MCP tool: " + name);
     }
     JsonNode arguments = params.path("arguments");
-    JsonNode value = discovery.callTool(name, arguments, authorization);
+    JsonNode value = discovery.callTool(name, arguments, authorization, actingUser, security);
     ObjectNode result = objectMapper.createObjectNode();
     ArrayNode content = result.putArray("content");
     ObjectNode text = content.addObject();

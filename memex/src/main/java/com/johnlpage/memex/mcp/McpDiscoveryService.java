@@ -32,6 +32,10 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import com.johnlpage.memex.security.MemexAccess;
+import com.johnlpage.memex.security.MemexOperation;
+import com.johnlpage.memex.security.MemexRole;
+import com.johnlpage.memex.security.MemexSecurity;
 
 /** Discovers explicitly classified Spring MVC routes and publishes them as MCP tools. */
 @Service
@@ -86,14 +90,24 @@ public class McpDiscoveryService {
       throw new IllegalStateException(
           "API endpoint must declare @McpEndpoint: " + method.getDeclaringClass().getName() + "." + method.getName());
     }
+    if (AnnotatedElementUtils.findMergedAnnotation(method, MemexAccess.class) == null) {
+      throw new IllegalStateException("API endpoint must declare @MemexAccess: " + method);
+    }
+    MemexAccess access = AnnotatedElementUtils.findMergedAnnotation(method, MemexAccess.class);
+    if (access.value() == MemexOperation.WRITE && metadata.exposure() == McpExposure.READ_ONLY) {
+      throw new IllegalStateException("Write operations cannot use READ_ONLY MCP exposure: " + method);
+    }
+    if (access.value() == MemexOperation.READ && metadata.exposure() == McpExposure.READ_WRITE) {
+      throw new IllegalStateException("READ_WRITE MCP exposure requires WRITE access classification: " + method);
+    }
     if (metadata.description().isBlank()) {
       throw new IllegalStateException("@McpEndpoint description must not be blank: " + method);
     }
-      if (metadata.exposure() == McpExposure.READ_ONLY
-          && method.getParameters().length == 1
-        && method.getParameters()[0].isAnnotationPresent(RequestBody.class)
-        && method.getParameters()[0].getType() == String.class
-        && metadata.requestSchema().isBlank()) {
+      boolean dynamicStringBody = java.util.Arrays.stream(method.getParameters())
+          .anyMatch(parameter -> parameter.isAnnotationPresent(RequestBody.class)
+              && parameter.getType() == String.class);
+      if (metadata.exposure() != McpExposure.NOT_EXPOSED && dynamicStringBody
+          && metadata.requestSchema().isBlank()) {
       throw new IllegalStateException("Dynamic JSON request bodies exposed to MCP require @McpEndpoint.requestSchema: " + method);
     }
     if (!metadata.requestSchema().isBlank()) {
@@ -132,8 +146,14 @@ public class McpDiscoveryService {
   }
 
   public List<ObjectNode> tools() {
+    return tools(null, new MemexSecurity(false));
+  }
+
+  public List<ObjectNode> tools(String authorization, MemexSecurity security) {
+    MemexRole role = security.isEnabled() ? security.roleForAuthorization(authorization) : MemexRole.READ_WRITE;
+    if (role == null) return List.of();
     List<ObjectNode> discoveredTools = new java.util.ArrayList<>(endpoints.values().stream()
-        .filter(endpoint -> endpoint.metadata().exposure() == McpExposure.READ_ONLY)
+        .filter(endpoint -> isAvailable(endpoint, role))
         .sorted(Comparator.comparing(DiscoveredEndpoint::toolName))
         .map(this::toolSchema)
         .toList());
@@ -150,14 +170,34 @@ public class McpDiscoveryService {
     ArrayNode entities = result.putArray("entities");
     entityMetadata().forEach(entities::add);
     result.put("count", entities.size());
-    result.put("note", "Only entities with at least one READ_ONLY MCP endpoint are listed.");
+    result.put("note", "Entities are listed when they have at least one operation available to the readOnly role.");
     return result;
   }
 
   public boolean isReadOnlyTool(String toolName) {
+    return isAvailableTool(toolName, null, new MemexSecurity(false));
+  }
+
+  public boolean isKnownTool(String toolName) {
+    return "describe_entity".equals(toolName) || "list_entities".equals(toolName)
+        || endpoints.values().stream().anyMatch(endpoint -> endpoint.toolName().equals(toolName)
+            && endpoint.metadata().exposure() != McpExposure.NOT_EXPOSED);
+  }
+
+  public boolean isAvailableTool(String toolName, String authorization, MemexSecurity security) {
+    MemexRole role = security.isEnabled() ? security.roleForAuthorization(authorization) : MemexRole.READ_WRITE;
+    if (role == null) return false;
     if ("describe_entity".equals(toolName) || "list_entities".equals(toolName)) return true;
     return endpoints.values().stream().anyMatch(endpoint -> endpoint.toolName().equals(toolName)
-        && endpoint.metadata().exposure() == McpExposure.READ_ONLY);
+        && isAvailable(endpoint, role));
+  }
+
+  private boolean isAvailable(DiscoveredEndpoint endpoint, MemexRole role) {
+    if (endpoint.metadata().exposure() == McpExposure.NOT_EXPOSED) return false;
+    MemexAccess access = AnnotatedElementUtils.findMergedAnnotation(endpoint.handler().getMethod(), MemexAccess.class);
+    boolean requiresWriter = endpoint.metadata().exposure() == McpExposure.READ_WRITE
+        || access.value() == MemexOperation.WRITE;
+    return !requiresWriter || role == MemexRole.READ_WRITE;
   }
 
   private ObjectNode listEntitiesTool() {
@@ -194,7 +234,7 @@ public class McpDiscoveryService {
     schemas.fields().forEachRemaining(schemaEntry -> {
       String entityName = schemaEntry.getKey();
       List<DiscoveredEndpoint> entityEndpoints = endpoints.values().stream()
-          .filter(endpoint -> endpoint.metadata().exposure() == McpExposure.READ_ONLY)
+          .filter(endpoint -> isAvailable(endpoint, MemexRole.READ_ONLY))
           .filter(endpoint -> endpointTargetsEntity(endpoint, entityName))
           .toList();
       if (entityEndpoints.isEmpty()) return;
@@ -205,9 +245,12 @@ public class McpDiscoveryService {
           .map(this::baseApiPath).sorted().findFirst().orElse("");
       entity.put("apiPath", apiPath);
       ArrayNode operations = entity.putArray("readOperations");
-      entityEndpoints.stream().map(DiscoveredEndpoint::toolName).distinct().sorted().forEach(operations::add);
+      entityEndpoints.stream()
+          .filter(endpoint -> isAvailable(endpoint, MemexRole.READ_ONLY))
+          .map(DiscoveredEndpoint::toolName).distinct().sorted().forEach(operations::add);
       entity.put("exampleAvailable", entityEndpoints.stream().anyMatch(endpoint ->
-          endpoint.httpMethod().equals("POST") && endpoint.path().endsWith("/query")));
+          endpoint.httpMethod().equals("POST") && endpoint.path().endsWith("/query")
+              && isAvailable(endpoint, MemexRole.READ_ONLY)));
       entities.add(entity);
     });
     entities.sort(Comparator.comparing(entity -> entity.path("name").asText()));
@@ -227,6 +270,11 @@ public class McpDiscoveryService {
   }
 
   public JsonNode describeEntity(String entityName, String authorization) throws Exception {
+    return describeEntity(entityName, authorization, null, new MemexSecurity(false));
+  }
+
+  private JsonNode describeEntity(String entityName, String authorization, String actingUser,
+      MemexSecurity security) throws Exception {
     ObjectNode schemas = (ObjectNode) openApiDocument().path("components").path("schemas");
     JsonNode schema = schemas.get(entityName);
     if (schema == null) {
@@ -253,7 +301,7 @@ public class McpDiscoveryService {
       ObjectNode sampleArguments = objectMapper.createObjectNode();
       sampleArguments.set("filter", objectMapper.createObjectNode());
       sampleArguments.put("limit", 5);
-      JsonNode records = callTool(sampleQuery.toolName(), sampleArguments, authorization);
+      JsonNode records = callTool(sampleQuery.toolName(), sampleArguments, authorization, actingUser, security);
       JsonNode exampleRecord = chooseRandomExample(records);
       if (!exampleRecord.isNull()) {
         result.set("exampleRecord", exampleRecord);
@@ -480,6 +528,8 @@ public class McpDiscoveryService {
           operation.put("operationId", endpoint.toolName());
           operation.put("summary", endpoint.metadata().description());
           operation.put("x-mcp-exposure", endpoint.metadata().exposure().name());
+          operation.put("x-memex-access", AnnotatedElementUtils
+              .findMergedAnnotation(endpoint.handler().getMethod(), MemexAccess.class).value().name());
           operation.put("description", endpoint.metadata().description());
           if (!endpoint.metadata().requestSchema().isBlank()) {
             try {
@@ -498,7 +548,8 @@ public class McpDiscoveryService {
           ArrayNode parameters = operation.putArray("parameters");
           Parameter[] handlerParameters = endpoint.handler().getMethod().getParameters();
           for (Parameter handlerParameter : handlerParameters) {
-            if (handlerParameter.isAnnotationPresent(RequestBody.class)) continue;
+            if (handlerParameter.isAnnotationPresent(RequestBody.class)
+                || jakarta.servlet.http.HttpServletRequest.class.isAssignableFrom(handlerParameter.getType())) continue;
             ObjectNode parameter = parameters.addObject();
             parameter.put("name", parameterName(handlerParameter, endpoint));
             parameter.put("in", handlerParameter.isAnnotationPresent(PathVariable.class) ? "path" : "query");
@@ -545,15 +596,20 @@ public class McpDiscoveryService {
   }
 
   public JsonNode callTool(String toolName, JsonNode arguments, String authorization) throws Exception {
+    return callTool(toolName, arguments, authorization, null, new MemexSecurity(false));
+  }
+
+  public JsonNode callTool(String toolName, JsonNode arguments, String authorization,
+      String actingUser, MemexSecurity security) throws Exception {
     if ("list_entities".equals(toolName)) return listEntities();
     if ("describe_entity".equals(toolName)) {
       String entity = arguments == null ? "" : arguments.path("entity").asText();
       if (entity.isBlank()) throw new IllegalArgumentException("Required argument 'entity' is missing");
-      return describeEntity(entity, authorization);
+      return describeEntity(entity, authorization, actingUser, security);
     }
     DiscoveredEndpoint endpoint = endpoints.values().stream()
         .filter(candidate -> candidate.toolName().equals(toolName))
-        .filter(candidate -> candidate.metadata().exposure() == McpExposure.READ_ONLY)
+        .filter(candidate -> candidate.metadata().exposure() != McpExposure.NOT_EXPOSED)
         .findFirst()
         .orElseThrow(() -> new IllegalArgumentException("Unknown or unavailable MCP tool: " + toolName));
 
@@ -596,6 +652,7 @@ public class McpDiscoveryService {
         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
         .accept(org.springframework.http.MediaType.APPLICATION_JSON, org.springframework.http.MediaType.ALL);
     if (authorization != null && !authorization.isBlank()) request.header("Authorization", authorization);
+    if (actingUser != null && !actingUser.isBlank()) request.header(MemexSecurity.ACTING_USER_HEADER, actingUser);
     if (body != null) request.body(body);
     boolean streamingEndpoint = endpoint.handler().getMethod().getGenericReturnType().getTypeName()
         .contains("StreamingResponseBody");
@@ -636,6 +693,7 @@ public class McpDiscoveryService {
 
   private void validateMcpArguments(DiscoveredEndpoint endpoint, JsonNode arguments) {
     for (Parameter parameter : endpoint.handler().getMethod().getParameters()) {
+      if (jakarta.servlet.http.HttpServletRequest.class.isAssignableFrom(parameter.getType())) continue;
       RequestParam requestParam = parameter.getAnnotation(RequestParam.class);
       if (requestParam == null) continue;
       String name = parameterName(parameter, endpoint);
@@ -729,6 +787,7 @@ public class McpDiscoveryService {
     String path = endpoint.path();
     Map<String, Object> pathVariables = new LinkedHashMap<>();
     for (Parameter parameter : endpoint.handler().getMethod().getParameters()) {
+      if (jakarta.servlet.http.HttpServletRequest.class.isAssignableFrom(parameter.getType())) continue;
       PathVariable pathVariable = parameter.getAnnotation(PathVariable.class);
       if (pathVariable == null) continue;
       String name = parameterName(parameter, endpoint);
@@ -743,6 +802,7 @@ public class McpDiscoveryService {
     UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl("http://127.0.0.1:" + port)
         .path(contextPath).path(path);
     for (Parameter parameter : endpoint.handler().getMethod().getParameters()) {
+      if (jakarta.servlet.http.HttpServletRequest.class.isAssignableFrom(parameter.getType())) continue;
       RequestParam requestParam = parameter.getAnnotation(RequestParam.class);
       if (requestParam == null) continue;
       String name = annotationName(requestParam.name(), requestParam.value(), parameter.getName());
@@ -762,11 +822,13 @@ public class McpDiscoveryService {
     ObjectNode tool = objectMapper.createObjectNode();
     tool.put("name", endpoint.toolName());
     String description = endpoint.metadata().description();
-    if (endpoint.metadata().exposure() == McpExposure.READ_ONLY
+      if (endpoint.metadata().exposure() != McpExposure.NOT_EXPOSED
         && (endpoint.toolName().endsWith("_query") || endpoint.toolName().endsWith("_byexample"))) {
       description += " Call describe_entity first to inspect available fields and schema.";
     }
-    tool.put("description", description + " (HTTP "
+    tool.put("description", description + (AnnotatedElementUtils.findMergedAnnotation(
+        endpoint.handler().getMethod(), MemexAccess.class).value() == MemexOperation.WRITE
+            ? " Requires the readWrite role." : "") + " (HTTP "
         + endpoint.httpMethod() + " " + endpoint.path() + ")");
     tool.set("inputSchema", parameterSchema(endpoint));
     if (!endpoint.metadata().responseSchema().isBlank()) {
@@ -787,6 +849,7 @@ public class McpDiscoveryService {
     ObjectNode properties = schema.putObject("properties");
     ArrayNode required = schema.putArray("required");
     for (Parameter parameter : endpoint.handler().getMethod().getParameters()) {
+      if (jakarta.servlet.http.HttpServletRequest.class.isAssignableFrom(parameter.getType())) continue;
       String name = parameterName(parameter, endpoint);
       ObjectNode property;
       if (parameter.isAnnotationPresent(RequestBody.class)

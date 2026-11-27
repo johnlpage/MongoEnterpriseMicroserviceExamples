@@ -39,3 +39,13 @@ replay_pid*
 /memex/target/
 /memex/.gradle/
 /DataGen/target/
+
+# Local build output and generated workshop data
+**/build/
+**/target/
+**/__pycache__/
+*.py[cod]
+/mot.json
+/DataGen/mot.json
+/memex/dependency-reduced-pom.xml
+/.old_idea/

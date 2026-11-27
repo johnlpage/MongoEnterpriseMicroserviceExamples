@@ -23,6 +23,15 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.client.RestClient;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.http.MediaType;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.http.HttpMethod.POST;
+import com.johnlpage.memex.security.MemexAccess;
+import com.johnlpage.memex.security.MemexOperation;
 
 class McpDiscoveryServiceTest {
   private final ObjectMapper objectMapper = new ObjectMapper();
@@ -34,18 +43,25 @@ class McpDiscoveryServiceTest {
     Map<RequestMappingInfo, HandlerMethod> routes = Map.of(
         route("/api/things/{id}", RequestMethod.GET), handler(controller, "getById", String.class),
         route("/api/things/query", RequestMethod.POST), handler(controller, "query", Map.class),
-        route("/api/things", RequestMethod.POST), handler(controller, "load", String.class));
+        route("/api/things", RequestMethod.POST), handler(controller, "load", String.class),
+        route("/api/things/write", RequestMethod.POST), handler(controller, "write", String.class));
     when(mapping.getHandlerMethods()).thenReturn(routes);
     McpDiscoveryService discovery = service();
 
     discovery.discoverEndpoints();
 
-    assertEquals(4, discovery.tools().size());
+    assertEquals(5, discovery.tools().size());
     assertTrue(discovery.isReadOnlyTool("get_api_things_id"));
     assertTrue(discovery.isReadOnlyTool("post_api_things_query"));
     assertTrue(discovery.isReadOnlyTool("describe_entity"));
     assertTrue(discovery.isReadOnlyTool("list_entities"));
     assertFalse(discovery.isReadOnlyTool("post_api_things"));
+    assertTrue(discovery.isAvailableTool("post_api_things_write", "Bearer writer", new com.johnlpage.memex.security.MemexSecurity(true)));
+    assertFalse(discovery.isAvailableTool("post_api_things_write", "Bearer reader", new com.johnlpage.memex.security.MemexSecurity(true)));
+    assertFalse(discovery.tools("Bearer reader", new com.johnlpage.memex.security.MemexSecurity(true)).stream()
+        .anyMatch(tool -> tool.path("name").asText().equals("post_api_things_write")));
+    assertTrue(discovery.tools("Bearer writer", new com.johnlpage.memex.security.MemexSecurity(true)).stream()
+        .anyMatch(tool -> tool.path("name").asText().equals("post_api_things_write")));
     assertTrue(discovery.openApiDocument().toString().contains("NOT_EXPOSED"));
     var queryTool = discovery.tools().stream()
         .filter(tool -> tool.path("name").asText().equals("post_api_things_query"))
@@ -53,6 +69,7 @@ class McpDiscoveryServiceTest {
     assertEquals("object", queryTool.path("outputSchema").path("type").asText());
     assertEquals("array", queryTool.path("outputSchema").path("properties").path("records").path("type").asText());
     assertFalse(queryTool.path("outputSchema").toString().contains("$ref"));
+    assertTrue(discovery.openApiDocument().toString().contains("x-memex-access"));
     assertEquals("integer", discovery.describeEntity("VehicleInspection", null).path("schema").path("properties")
         .path("testid").path("type").asText());
     var describeTool = discovery.tools().stream()
@@ -121,6 +138,38 @@ class McpDiscoveryServiceTest {
     assertThrows(IllegalStateException.class, () -> service().discoverEndpoints());
   }
 
+  @Test
+  void failsDiscoveryWhenApiOperationHasNoExplicitAccessClassification() throws Exception {
+    TestEndpoints controller = new TestEndpoints();
+    Method method = TestEndpoints.class.getMethod("missingAccess");
+    when(mapping.getHandlerMethods()).thenReturn(Map.of(
+        route("/api/things/missing-access", RequestMethod.GET), new HandlerMethod(controller, method)));
+
+    assertThrows(IllegalStateException.class, () -> service().discoverEndpoints());
+  }
+
+  @Test
+  void mcpDispatchForwardsBearerTokenAndOptionalActingUser() throws Exception {
+    TestEndpoints controller = new TestEndpoints();
+    when(mapping.getHandlerMethods()).thenReturn(Map.of(
+        route("/api/things/query", RequestMethod.POST), handler(controller, "query", Map.class)));
+    RestClient.Builder clientBuilder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(clientBuilder).build();
+    MockEnvironment environment = new MockEnvironment().withProperty("server.port", "8080");
+    McpDiscoveryService discovery = new McpDiscoveryService(mapping, objectMapper, environment, clientBuilder);
+    discovery.discoverEndpoints();
+    server.expect(requestTo("http://127.0.0.1:8080/api/things/query"))
+        .andExpect(method(POST))
+        .andExpect(header("Authorization", "Bearer reader"))
+        .andExpect(header("X-Memex-Acting-User", "john"))
+        .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+
+    discovery.callTool("post_api_things_query", objectMapper.readTree("{\"filter\":{}}"),
+        "Bearer reader", "john", new com.johnlpage.memex.security.MemexSecurity(false));
+
+    server.verify();
+  }
+
   private McpDiscoveryService service() {
     return new McpDiscoveryService(mapping, objectMapper, new MockEnvironment(), RestClient.builder());
   }
@@ -135,6 +184,7 @@ class McpDiscoveryServiceTest {
 
   static class TestEndpoints {
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Get a record by ID.")
+    @MemexAccess(MemexOperation.READ)
     @GetMapping("/things/{id}")
     public org.springframework.http.ResponseEntity<VehicleInspection> getById(@PathVariable("id") String id) {
       return org.springframework.http.ResponseEntity.ok(new VehicleInspection());
@@ -143,20 +193,33 @@ class McpDiscoveryServiceTest {
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Query records.",
         requestSchema = "{\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"object\"}}}",
         responseSchema = "{\"type\":\"array\",\"items\":{\"type\":\"object\"}}")
+    @MemexAccess(MemexOperation.READ)
     @PostMapping("/things/query")
     public String query(@RequestBody Map<String, Object> request) { return "{}"; }
 
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Query inspection records.",
         requestSchema = "{\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"object\"}}}",
         responseSchema = "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/VehicleInspection\"}}")
+    @MemexAccess(MemexOperation.READ)
     @PostMapping("/things/projected-query")
     public String queryVehicleInspections(@RequestBody Map<String, Object> request) { return "[]"; }
 
     @McpEndpoint(exposure = McpExposure.NOT_EXPOSED, description = "Bulk load records.")
+    @MemexAccess(MemexOperation.WRITE)
     @PostMapping("/things")
     public String load(@RequestBody String request) { return "loaded"; }
 
+    @McpEndpoint(exposure = McpExposure.READ_WRITE, description = "Write a record.",
+        requestSchema = "{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"string\"}}}")
+    @MemexAccess(MemexOperation.WRITE)
+    @PostMapping("/things/write")
+    public String write(@RequestBody String request) { return "written"; }
+
     @GetMapping("/things/unclassified")
     public String unclassified() { return "not described"; }
+
+    @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Missing access tag.")
+    @GetMapping("/things/missing-access")
+    public String missingAccess() { return "missing"; }
   }
 }

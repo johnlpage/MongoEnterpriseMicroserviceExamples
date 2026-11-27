@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class McpControllerTest {
   private final ObjectMapper objectMapper = new ObjectMapper();
@@ -83,7 +84,9 @@ class McpControllerTest {
     when(discovery.isReadOnlyTool("post_api_inspections_query")).thenReturn(true);
     ObjectNode toolResult = objectMapper.createObjectNode();
     toolResult.putArray("records").addObject().put("testid", 7);
-    when(discovery.callTool(eq("post_api_inspections_query"), any(), isNull()))
+    when(discovery.isKnownTool("post_api_inspections_query")).thenReturn(true);
+    when(discovery.isAvailableTool(eq("post_api_inspections_query"), isNull(), any())).thenReturn(true);
+    when(discovery.callTool(eq("post_api_inspections_query"), any(), isNull(), isNull(), any()))
         .thenReturn(toolResult);
     ObjectNode request = objectMapper.createObjectNode();
     request.put("jsonrpc", "2.0");
@@ -98,5 +101,39 @@ class McpControllerTest {
     JsonNode structured = response.path("result").path("structuredContent");
     assertEquals(7, structured.path("records").get(0).path("testid").asInt());
     assertTrue(response.path("result").path("content").isArray());
+  }
+
+  @Test
+  void deniedWriterToolReturnsPermissionError() throws Exception {
+    when(discovery.isKnownTool("post_api_things_write")).thenReturn(true);
+    when(discovery.isAvailableTool(eq("post_api_things_write"), eq("Bearer reader"), any())).thenReturn(false);
+    ObjectNode request = objectMapper.createObjectNode();
+    request.put("jsonrpc", "2.0");
+    request.put("id", 5);
+    request.put("method", "tools/call");
+    ObjectNode params = request.putObject("params");
+    params.put("name", "post_api_things_write");
+    params.set("arguments", objectMapper.createObjectNode());
+    MockHttpServletRequest httpRequest = new MockHttpServletRequest();
+    httpRequest.addHeader("Authorization", "Bearer reader");
+
+    ObjectNode response = controller.handle(request, httpRequest).getBody();
+
+    assertEquals(-32003, response.path("error").path("code").asInt());
+    assertTrue(response.path("error").path("message").asText().contains("Insufficient permission"));
+  }
+
+  @Test
+  void invalidCredentialIsRejectedWhenSecurityEnabled() {
+    McpController secured = new McpController(discovery, objectMapper, new com.johnlpage.memex.security.MemexSecurity(true));
+    ObjectNode request = objectMapper.createObjectNode();
+    request.put("jsonrpc", "2.0");
+    request.put("id", 6);
+    request.put("method", "tools/list");
+    MockHttpServletRequest httpRequest = new MockHttpServletRequest();
+
+    ResponseEntity<ObjectNode> response = secured.handle(request, httpRequest);
+
+    assertEquals(401, response.getStatusCode().value());
   }
 }
