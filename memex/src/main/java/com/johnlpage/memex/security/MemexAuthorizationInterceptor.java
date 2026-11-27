@@ -34,7 +34,8 @@ public class MemexAuthorizationInterceptor implements HandlerInterceptor {
           ? AnnotatedElementUtils.findMergedAnnotation(handlerMethod.getMethod(), MemexAccess.class)
           : null;
       if (access == null) {
-        response.sendError(HttpServletResponse.SC_FORBIDDEN, "API operation has no read/write access classification");
+        response.sendError(HttpServletResponse.SC_FORBIDDEN,
+            "API operation has no access classification; no role is authorized");
         return false;
       }
       if (access.value() == MemexOperation.WRITE && role != MemexRole.READ_WRITE) {

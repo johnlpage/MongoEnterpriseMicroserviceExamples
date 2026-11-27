@@ -97,6 +97,20 @@ class MemexSecurityTest {
     assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.getStatus());
   }
 
+  @Test
+  void missingAccessClassificationDeniesReaderAndWriterWhenSecurityIsEnabled() throws Exception {
+    MemexAuthorizationInterceptor interceptor = new MemexAuthorizationInterceptor(new MemexSecurity(true));
+    for (String token : new String[] {"Bearer reader", "Bearer writer"}) {
+      MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/things/unclassified");
+      request.setServletPath("/api/things/unclassified");
+      request.addHeader("Authorization", token);
+      MockHttpServletResponse response = new MockHttpServletResponse();
+
+      assertFalse(interceptor.preHandle(request, response, unclassifiedHandler()));
+      assertEquals(HttpServletResponse.SC_FORBIDDEN, response.getStatus());
+    }
+  }
+
   private HandlerMethod writeHandler() throws NoSuchMethodException {
     return new HandlerMethod(new Endpoint(), Endpoint.class.getMethod("write"));
   }
@@ -105,11 +119,17 @@ class MemexSecurityTest {
     return new HandlerMethod(new Endpoint(), Endpoint.class.getMethod("read"));
   }
 
+  private HandlerMethod unclassifiedHandler() throws NoSuchMethodException {
+    return new HandlerMethod(new Endpoint(), Endpoint.class.getMethod("unclassified"));
+  }
+
   static class Endpoint {
     @MemexAccess(MemexOperation.READ)
     public void read() {}
 
     @MemexAccess(MemexOperation.WRITE)
     public void write() {}
+
+    public void unclassified() {}
   }
 }

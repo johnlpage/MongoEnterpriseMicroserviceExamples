@@ -129,23 +129,37 @@ class McpDiscoveryServiceTest {
   }
 
   @Test
-  void failsDiscoveryWhenApiEndpointIsUnclassified() throws Exception {
+  void ignoresApiEndpointWithoutMcpEndpoint() throws Exception {
     TestEndpoints controller = new TestEndpoints();
     Method method = TestEndpoints.class.getMethod("unclassified");
     when(mapping.getHandlerMethods()).thenReturn(Map.of(
         route("/api/things/unclassified", RequestMethod.GET), new HandlerMethod(controller, method)));
 
-    assertThrows(IllegalStateException.class, () -> service().discoverEndpoints());
+    McpDiscoveryService discovery = service();
+    discovery.discoverEndpoints();
+    assertTrue(discovery.tools().isEmpty());
   }
 
   @Test
-  void failsDiscoveryWhenApiOperationHasNoExplicitAccessClassification() throws Exception {
+  void mcpEndpointWithoutAccessTagIsIgnoredAndUnavailableToEveryRole() throws Exception {
     TestEndpoints controller = new TestEndpoints();
     Method method = TestEndpoints.class.getMethod("missingAccess");
     when(mapping.getHandlerMethods()).thenReturn(Map.of(
         route("/api/things/missing-access", RequestMethod.GET), new HandlerMethod(controller, method)));
 
-    assertThrows(IllegalStateException.class, () -> service().discoverEndpoints());
+    McpDiscoveryService discovery = service();
+    discovery.discoverEndpoints();
+
+    var demoSecurity = new com.johnlpage.memex.security.MemexSecurity(true);
+    assertTrue(discovery.isKnownTool("get_api_things_missing_access"));
+    assertFalse(discovery.isAvailableTool("get_api_things_missing_access", "Bearer reader", demoSecurity));
+    assertFalse(discovery.isAvailableTool("get_api_things_missing_access", "Bearer writer", demoSecurity));
+    assertFalse(discovery.tools("Bearer reader", demoSecurity).stream()
+        .anyMatch(tool -> tool.path("name").asText().equals("get_api_things_missing_access")));
+    assertFalse(discovery.tools("Bearer writer", demoSecurity).stream()
+        .anyMatch(tool -> tool.path("name").asText().equals("get_api_things_missing_access")));
+    assertFalse(discovery.openApiDocument().path("paths").path("/api/things/missing-access")
+        .path("get").has("x-memex-access"));
   }
 
   @Test

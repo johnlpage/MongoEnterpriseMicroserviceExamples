@@ -85,29 +85,24 @@ public class McpDiscoveryService {
 
     Method method = handler.getMethod();
     McpEndpoint metadata = AnnotatedElementUtils.findMergedAnnotation(method, McpEndpoint.class);
-    if (!apiRoute && metadata == null) return;
-    if (metadata == null) {
-      throw new IllegalStateException(
-          "API endpoint must declare @McpEndpoint: " + method.getDeclaringClass().getName() + "." + method.getName());
-    }
-    if (AnnotatedElementUtils.findMergedAnnotation(method, MemexAccess.class) == null) {
-      throw new IllegalStateException("API endpoint must declare @MemexAccess: " + method);
-    }
+    if (metadata == null) return;
     MemexAccess access = AnnotatedElementUtils.findMergedAnnotation(method, MemexAccess.class);
-    if (access.value() == MemexOperation.WRITE && metadata.exposure() == McpExposure.READ_ONLY) {
+    if (access != null && access.value() == MemexOperation.WRITE
+        && metadata.exposure() == McpExposure.READ_ONLY) {
       throw new IllegalStateException("Write operations cannot use READ_ONLY MCP exposure: " + method);
     }
-    if (access.value() == MemexOperation.READ && metadata.exposure() == McpExposure.READ_WRITE) {
+    if (access != null && access.value() == MemexOperation.READ
+        && metadata.exposure() == McpExposure.READ_WRITE) {
       throw new IllegalStateException("READ_WRITE MCP exposure requires WRITE access classification: " + method);
     }
     if (metadata.description().isBlank()) {
       throw new IllegalStateException("@McpEndpoint description must not be blank: " + method);
     }
-      boolean dynamicStringBody = java.util.Arrays.stream(method.getParameters())
-          .anyMatch(parameter -> parameter.isAnnotationPresent(RequestBody.class)
-              && parameter.getType() == String.class);
-      if (metadata.exposure() != McpExposure.NOT_EXPOSED && dynamicStringBody
-          && metadata.requestSchema().isBlank()) {
+    boolean dynamicStringBody = java.util.Arrays.stream(method.getParameters())
+        .anyMatch(parameter -> parameter.isAnnotationPresent(RequestBody.class)
+            && parameter.getType() == String.class);
+    if (metadata.exposure() != McpExposure.NOT_EXPOSED && dynamicStringBody
+        && metadata.requestSchema().isBlank()) {
       throw new IllegalStateException("Dynamic JSON request bodies exposed to MCP require @McpEndpoint.requestSchema: " + method);
     }
     if (!metadata.requestSchema().isBlank()) {
@@ -195,6 +190,7 @@ public class McpDiscoveryService {
   private boolean isAvailable(DiscoveredEndpoint endpoint, MemexRole role) {
     if (endpoint.metadata().exposure() == McpExposure.NOT_EXPOSED) return false;
     MemexAccess access = AnnotatedElementUtils.findMergedAnnotation(endpoint.handler().getMethod(), MemexAccess.class);
+    if (access == null) return false;
     boolean requiresWriter = endpoint.metadata().exposure() == McpExposure.READ_WRITE
         || access.value() == MemexOperation.WRITE;
     return !requiresWriter || role == MemexRole.READ_WRITE;
@@ -528,8 +524,9 @@ public class McpDiscoveryService {
           operation.put("operationId", endpoint.toolName());
           operation.put("summary", endpoint.metadata().description());
           operation.put("x-mcp-exposure", endpoint.metadata().exposure().name());
-          operation.put("x-memex-access", AnnotatedElementUtils
-              .findMergedAnnotation(endpoint.handler().getMethod(), MemexAccess.class).value().name());
+          MemexAccess access = AnnotatedElementUtils.findMergedAnnotation(
+              endpoint.handler().getMethod(), MemexAccess.class);
+          if (access != null) operation.put("x-memex-access", access.value().name());
           operation.put("description", endpoint.metadata().description());
           if (!endpoint.metadata().requestSchema().isBlank()) {
             try {
@@ -826,8 +823,8 @@ public class McpDiscoveryService {
         && (endpoint.toolName().endsWith("_query") || endpoint.toolName().endsWith("_byexample"))) {
       description += " Call describe_entity first to inspect available fields and schema.";
     }
-    tool.put("description", description + (AnnotatedElementUtils.findMergedAnnotation(
-        endpoint.handler().getMethod(), MemexAccess.class).value() == MemexOperation.WRITE
+    MemexAccess access = AnnotatedElementUtils.findMergedAnnotation(endpoint.handler().getMethod(), MemexAccess.class);
+    tool.put("description", description + (access != null && access.value() == MemexOperation.WRITE
             ? " Requires the readWrite role." : "") + " (HTTP "
         + endpoint.httpMethod() + " " + endpoint.path() + ")");
     tool.set("inputSchema", parameterSchema(endpoint));

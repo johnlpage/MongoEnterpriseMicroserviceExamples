@@ -73,12 +73,13 @@ the REST operation for service-level attribution.
 | `src/test/java/com/johnlpage/memex/mcp/McpDiscoveryServiceTest.java` | Route discovery, exposure and schema-discovery tests |
 | `src/test/java/com/johnlpage/memex/mcp/McpControllerTest.java` | MCP protocol and structured tool-response tests |
 
-To add an endpoint, annotate its controller method with both `@McpEndpoint`
-and `@MemexAccess`. `@McpEndpoint` controls MCP exposure; `@MemexAccess`
-classifies the operation for optional role enforcement. A read operation
-becomes visible after the MCP-enabled application is rebuilt and restarted.
-Dynamic JSON request bodies should define `requestSchema` so the tool arguments
-are understandable to MCP clients.
+To publish an endpoint as an MCP tool, annotate its controller method with
+`@McpEndpoint`. Routes without that annotation are ignored by MCP discovery.
+`@MemexAccess` is optional metadata for role authorization, not an MCP discovery
+requirement. With demo security enabled, an operation missing `@MemexAccess`
+is denied to both roles; it does not default to read access. Dynamic JSON
+request bodies should define `requestSchema` so the tool arguments are
+understandable to MCP clients.
 
 When demo security is enabled, include `X-Memex-Acting-User` on each MCP HTTP
 request where the agent knows the represented end user. Memex forwards the

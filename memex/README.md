@@ -510,8 +510,9 @@ Read-only routes—including read operations implemented as `POST`, such as
 `/query`, `/search`, and `/byExample`—are available as MCP tools. Write routes
 such as the bulk loader are documented but excluded from the tool list. New
 routes are discovered from Spring's registered handler mappings after a rebuild
-and restart; developers classify and describe a route in the same place they
-implement it. Missing annotations fail application startup.
+and restart. Routes without `@McpEndpoint` are ignored by MCP discovery. With
+demo security enabled, routes without `@MemexAccess` are denied when called;
+they are not implicitly treated as reads.
 
 The service publishes an OpenAPI 3.1 document generated at runtime from Spring
 route, parameter, model, and `@McpEndpoint` metadata:
