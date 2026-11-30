@@ -1,5 +1,7 @@
 package com.johnlpage.memex.util;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -10,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.bson.types.Decimal128;
 
 public class ObjectConverter {
 
@@ -25,9 +28,36 @@ public class ObjectConverter {
     DATE_FORMATTERS.add(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssX"));
   }
 
+  /**
+   * Converts a JSON number to the closest BSON type while keeping the Java type Jackson chose.
+   * Integer -> int32, Long -> int64, Double/Float -> double, BigInteger -> int64 if it fits
+   * otherwise Decimal128, BigDecimal -> Decimal128.
+   */
+  static Object convertNumber(Number number) {
+    if (number instanceof Integer || number instanceof Short || number instanceof Byte) {
+      return number.intValue();
+    }
+    if (number instanceof Long) {
+      return number;
+    }
+    if (number instanceof Double || number instanceof Float) {
+      return number.doubleValue();
+    }
+    if (number instanceof BigInteger big) {
+      if (big.bitLength() < 64) {
+        return big.longValue();
+      }
+      return new Decimal128(new BigDecimal(big));
+    }
+    if (number instanceof BigDecimal big) {
+      return new Decimal128(big);
+    }
+    return number.doubleValue();
+  }
+
   public static Object convertObject(Object input) {
     if (input instanceof Number) {
-      return ((Number) input).doubleValue();
+      return convertNumber((Number) input);
     }
     if (input instanceof String str) {
       if (str.length() >= 8 && Character.isDigit(str.charAt(0))) {
