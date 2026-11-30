@@ -5,6 +5,9 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.*;
+import com.johnlpage.memex.VehicleInspection.model.VehicleInspection;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 
 import com.johnlpage.memex.cucumber.service.MacrosRegister;
 import io.cucumber.java.ParameterType;
@@ -182,5 +185,22 @@ public class RestApiSteps {
                 fail("Line is not a valid JSON object: '" + line + "'. Error: " + e.getMessage());
             }
         }
+    }
+
+    @Autowired
+    MongoTemplate mongoTemplate;
+
+    /**
+     * The full-collection streams return every record in the collection, and the shared test
+     * database is not reset between scenarios, so compare against the live count.
+     */
+    @Then("the response should be NDJSON with every vehicle inspection in the collection, each newline-terminated")
+    public void theResponseShouldBeNdjsonWithEveryRecord() {
+        assertNotNull(response, "Response should not be null");
+        String body = response.getBody().asString();
+        assertTrue(body.endsWith("\n"), "Last record must be newline-terminated");
+        long expected = mongoTemplate.count(new Query(), VehicleInspection.class);
+        long count = body.lines().filter(line -> !line.isBlank()).count();
+        assertEquals(expected, count, "Unexpected NDJSON record count");
     }
 }

@@ -22,12 +22,16 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Spliterator;
+import java.util.Spliterators;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 import lombok.RequiredArgsConstructor;
 import org.bson.json.JsonObject;
@@ -269,15 +273,9 @@ public class VehicleInspectionController {
                                          new BufferedOutputStream(outputStream);
                                  Stream<JsonObject> stream =
                                           downstreamService.nativeJsonExtractStream(formatRequired, caller)) {
-                                boolean isFirst = true;
-                                Iterator<JsonObject> iterator = stream.iterator();
-                                while (iterator.hasNext()) {
-                                    JsonObject jsonObject = iterator.next();
-                                    if (!isFirst) {
-                                        bufferedOutputStream.write("\n".getBytes());
-                                    }
-                                    bufferedOutputStream.write(jsonObject.getJson().getBytes());
-                                    isFirst = false;
+                                for (JsonObject jsonObject : (Iterable<JsonObject>) stream::iterator) {
+                                    bufferedOutputStream.write(jsonObject.getJson().getBytes(StandardCharsets.UTF_8));
+                                    bufferedOutputStream.write('\n');
                                 }
                             } catch (IOException e) {
                                 LOG.error(
@@ -286,6 +284,10 @@ public class VehicleInspectionController {
                         });
     }
 
+    /**
+     * Get historical data as of a specific date.
+     * Returns 404 with a JSON body if the record had no history at or before the given time.
+     */
     @GetMapping(value = "/inspections/asOf", produces = MediaType.APPLICATION_JSON_VALUE)
     @McpEndpoint(exposure = McpExposure.READ_ONLY, description = "Reconstruct an inspection by ID as of a UTC timestamp formatted yyyyMMddHHmmss; requires UPDATEWITHHISTORY-loaded data.")
     @MemexAccess(MemexOperation.READ)
@@ -295,26 +297,44 @@ public class VehicleInspectionController {
             HttpServletRequest request) {
         MemexCallerContext caller = memexSecurity.contextFor(request);
         Instant asOfDate = asOfDateParam.atZone(ZoneOffset.UTC).toInstant();
+
+        // Fetch the first record before committing the response, so "no history" can be a 404.
+        Stream<VehicleInspection> records = historyService.asOfDate(id, asOfDate, caller);
+        Iterator<VehicleInspection> iterator = records.iterator();
+        if (!iterator.hasNext()) {
+            records.close();
+            byte[] notFound = "{\"error\":\"not_found\",\"message\":\"No matching record found\"}".getBytes(StandardCharsets.UTF_8);
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(outputStream -> outputStream.write(notFound));
+        }
+        VehicleInspection first = iterator.next();
+        Stream<VehicleInspection> rest =
+                StreamSupport.stream(Spliterators.spliteratorUnknownSize(iterator, Spliterator.ORDERED), false);
+        Stream<VehicleInspection> all = Stream.concat(Stream.of(first), rest).onClose(records::close);
+
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(
-                        outputStream ->
-                                writeDocumentsToOutputStream(outputStream, historyService.asOfDate(id, asOfDate, caller)));
+                .body(outputStream -> writeDocumentsToOutputStream(outputStream, all));
     }
 
-    private void writeDocumentsToOutputStream(
-            OutputStream outputStream, Stream<VehicleInspection> recordStream) {
-        try (BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(outputStream)) {
-            boolean isFirst = true;
-            for (VehicleInspection record : (Iterable<VehicleInspection>) recordStream::iterator) {
-                if (!isFirst) {
-                    bufferedOutputStream.write("\n".getBytes());
-                }
+    /**
+     * Writes each record as one JSON line (NDJSON). Every line ends with a newline, including the last.
+     * The stream is always closed, even if the client disconnects.
+     */
+    private void writeDocumentsToOutputStream(OutputStream outputStream, Stream<VehicleInspection> recordStream) {
+        try (Stream<VehicleInspection> closeable = recordStream;
+             BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(outputStream)) {
+            for (VehicleInspection record : (Iterable<VehicleInspection>) closeable::iterator) {
                 bufferedOutputStream.write(objectMapper.writeValueAsBytes(record));
-                isFirst = false;
+                bufferedOutputStream.write('\n');
             }
         } catch (IOException e) {
-            LOG.error("Error during streaming documents using Spring mode: {}", e.getMessage());
+            // Usually the client has gone away; nothing more can be sent.
+            LOG.warn("Streaming ended early (client disconnect or I/O error): {}", e.getMessage());
+        } catch (RuntimeException e) {
+            // Failure after the response has started; the status cannot change, so log and truncate.
+            LOG.error("Streaming failed after response started; body is truncated", e);
         }
     }
 }

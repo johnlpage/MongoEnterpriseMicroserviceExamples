@@ -44,3 +44,8 @@ Feature: Vehicle Inspection REST API - Point-in-Time History (As Of)
     And the response should contain "vehicle.model": "Focus"
     And the response should contain "faileditems": ["Handbrake", "Lights", "Wipers"]
 
+  @get @as_of @not_found
+  Scenario: As-of query before any history returns 404
+    When I send a GET request to "/api/inspections/asOf?id=99999&asOfDate=20000101000000"
+    Then the response status code should be 404
+    And the response should contain "error": "not_found"

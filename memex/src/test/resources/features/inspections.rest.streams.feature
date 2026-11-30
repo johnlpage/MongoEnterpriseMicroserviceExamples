@@ -110,6 +110,7 @@ Feature: Vehicle Inspection REST API - Data Streaming Capabilities
     And the "Content-Type" header should be "application/json"
     And the "Transfer-Encoding" header should be "chunked"
     And the response should be a stream of valid JSON objects, each on a new line
+    And the response should be NDJSON with every vehicle inspection in the collection, each newline-terminated
 
   @get @stream_json_native @sunny_day
   Scenario: Successfully stream all vehicle inspections as native JSON
@@ -122,3 +123,4 @@ Feature: Vehicle Inspection REST API - Data Streaming Capabilities
     And the "Content-Type" header should be "application/json"
     And the "Transfer-Encoding" header should be "chunked"
     And the response should be a stream of valid JSON objects, each on a new line
+    And the response should be NDJSON with every vehicle inspection in the collection, each newline-terminated

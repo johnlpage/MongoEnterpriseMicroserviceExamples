@@ -211,13 +211,21 @@ Stream<JsonObject> nativeJsonExtract(String formatRequired, Class<T> modelClazz)
 - Runs a `find()` against the collection with the given projection
 - Uses the MongoDB driver's `JsonObjectCodec` to convert BSON directly to
   JSON strings, creating no intermediate Document or model objects
-- Returns a `Stream<JsonObject>` — write each `jsonObject.getJson()` to
-  your output stream
+- Returns a `Stream<JsonObject>`. Write each `jsonObject.getJson()` plus `\n` to the output
 - This avoids 50-90% of the CPU overhead of the normal Spring Data path
   (BSON → Document → Model → ObjectMapper → JSON)
 - The `formatRequired` string is a MongoDB projection document specifying
   which fields to include and optionally using `$`-prefixed field
   expressions (e.g. `"testid": "$_id"` to rename)
+
+### NDJSON streaming responses
+
+The generated controller (`Controller.java.template`) has a private
+`writeDocumentsToOutputStream` method that writes one JSON record per line, with a
+newline after every record including the last. The source stream is closed in a
+try-with-resources block, so it is released on success, client disconnect or error.
+`/asOf` fetches the first record before committing the response and returns 404 with a
+JSON body when there is no record.
 
 ### MongoHistoryRepository\<T, I\>
 
