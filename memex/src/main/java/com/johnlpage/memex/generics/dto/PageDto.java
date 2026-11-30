@@ -16,6 +16,7 @@ public class PageDto<T> {
     private final List<T> content;
     private final int pageNumber;
     private final int pageSize;
+    private final boolean hasNext;
 
     // private int totalPages;
     // private long totalElements;
@@ -24,6 +25,7 @@ public class PageDto<T> {
         this.content = returnPage.getContent();
         this.pageNumber = returnPage.getPageable().getPageNumber();
         this.pageSize = returnPage.getPageable().getPageSize();
+        this.hasNext = returnPage.hasNext();
 
         // If you want these use Page<T> not Slice<T> but this needs
         // to perform a full count for each page
