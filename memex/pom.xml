@@ -32,14 +32,16 @@
     </scm>
 
     <properties>
-        <java.version>17</java.version>
+        <java.version>23</java.version>
+        <!-- Mockito's bytecode layer. 1.15.x does not read Java 25 class files; 1.18.x does. -->
+        <byte-buddy.version>1.18.15</byte-buddy.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <cucumber.version>7.22.2</cucumber.version>
         <testcontainers.version>1.21.4</testcontainers.version>
         <rest-assured.version>5.5.5</rest-assured.version>
         <amazonaws.version>2.29.43</amazonaws.version>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
+        <maven.compiler.source>23</maven.compiler.source>
+        <maven.compiler.target>23</maven.compiler.target>
         <mcp.server.exclude>**/mcp/McpController.java</mcp.server.exclude>
         <mcp.server.exclude.discovery>**/mcp/McpDiscoveryService.java</mcp.server.exclude.discovery>
         <mcp.test.exclude>**/mcp/Mcp*Test.java</mcp.test.exclude>

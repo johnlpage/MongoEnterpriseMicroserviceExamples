@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +25,7 @@ public class McpController {
   private final ObjectMapper objectMapper;
   private final MemexSecurity security;
 
+  @Autowired
   public McpController(McpDiscoveryService discovery, ObjectMapper objectMapper, MemexSecurity security) {
     this.discovery = discovery;
     this.objectMapper = objectMapper;
