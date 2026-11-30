@@ -14,6 +14,10 @@ import org.springframework.data.domain.ExampleMatcher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.domain.SliceImpl;
 
 // This is just Layering Glue, Business logic goes here not direct database access
 // That goes via the Repository, you may choose to add logging here for example
@@ -23,9 +27,11 @@ public class VehicleInspectionQueryService {
     public static final Class<VehicleInspection> MODELCLASS = VehicleInspection.class;
     private static final Logger LOG = LoggerFactory.getLogger(VehicleInspectionQueryService.class);
     private final VehicleInspectionRepository repository;
+    private final MongoTemplate mongoTemplate;
 
-    public VehicleInspectionQueryService(VehicleInspectionRepository repository) {
+    public VehicleInspectionQueryService(VehicleInspectionRepository repository, MongoTemplate mongoTemplate) {
         this.repository = repository;
+        this.mongoTemplate = mongoTemplate;
     }
 
     public List<VehicleInspection> mongoDbNativeQuery(String jsonString) {
@@ -72,7 +78,15 @@ public class VehicleInspectionQueryService {
         //This line means null values in example do not need ot be null in database
         ExampleMatcher matcher = ExampleMatcher.matching().withIgnoreNullValues();
         Example<VehicleInspection> example = Example.of(probe, matcher);
-        return repository.findAll(example, PageRequest.of(page, size));
+        // A Slice without a count: fetch size+1 rows and use the extra row to set hasNext.
+        // repository.findAll(example, pageable) returns a Page, which runs a count query.
+        Query query = new Query(Criteria.byExample(example))
+                .skip((long) page * size)
+                .limit(size + 1);
+        List<VehicleInspection> rows = mongoTemplate.find(query, VehicleInspection.class);
+        boolean hasNext = rows.size() > size;
+        List<VehicleInspection> content = hasNext ? rows.subList(0, size) : rows;
+        return new SliceImpl<>(content, PageRequest.of(page, size), hasNext);
     }
 
     public Slice<VehicleInspection> getByVehicleModel(String model, int page, int size) {

@@ -42,6 +42,27 @@ Feature: Vehicle Inspection REST API - Core CRUD Operations
     And the response should contain "pageNumber": 0
     And the response should contain "pageSize": 10
 
+  @post @by_example @has_next
+  Scenario: byExample reports hasNext without counting all matches
+    Given the following vehicle inspections exist:
+      | vehicleinspection                                       |
+      | {"testid": 10101, "vehicle": {"model": "HasNextModel"}} |
+      | {"testid": 10102, "vehicle": {"model": "HasNextModel"}} |
+    When I send a POST request to "/api/inspections/byExample?page=0&size=1" with the payload:
+      """
+      {"vehicle": {"model": "HasNextModel"}}
+      """
+    Then the response status code should be 200
+    And the response should contain "content" with 1 items
+    And the response should contain "hasNext": true
+    When I send a POST request to "/api/inspections/byExample?page=0&size=10" with the payload:
+      """
+      {"vehicle": {"model": "HasNextModel"}}
+      """
+    Then the response status code should be 200
+    And the response should contain "content" with 2 items
+    And the response should contain "hasNext": false
+
   @get @by_model @sunny_day
   Scenario Outline: Successfully retrieve vehicle inspections by model with pagination
     Given the following vehicle inspections exist:
